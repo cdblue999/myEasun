@@ -1,472 +1,39 @@
-let charts = {};
-let currentPlant = null;
-
 const $ = id => document.getElementById(id);
-const loading = $('loading');
-const loadingText = $('loading-text');
+
 const loginScreen = $('login-screen');
 const dashboardScreen = $('dashboard-screen');
 const loginForm = $('login-form');
 const loginEmail = $('login-email');
 const loginPassword = $('login-password');
-const loginBtn = $('login-btn');
+const rememberMe = $('remember-me');
 const loginError = $('login-error');
-const plantCards = $('plant-cards');
-const plantDetail = $('plant-detail');
-const plantsOverview = $('plants-overview');
-const plantDetailHeader = $('plant-detail-header');
-const plantsCount = $('plants-count');
-const summaryStats = $('summary-stats');
-const backBtn = $('back-btn');
-const refreshBtn = $('refresh-btn');
+const loginBtn = $('login-btn');
+const accountUsr = $('account-usr');
+const accountInfo = $('account-info');
+const deviceList = $('device-list');
+const addDeviceBtn = $('add-device-btn');
 const logoutBtn = $('logout-btn');
-const accountName = $('account-name');
 const toastContainer = $('toast-container');
+const modalOverlay = $('add-device-modal');
+const modalSn = $('modal-sn');
+const modalPn = $('modal-pn');
+const modalDevcode = $('modal-devcode');
+const modalDevaddr = $('modal-devaddr');
+const modalName = $('modal-name');
+const modalCancel = $('modal-cancel');
+const modalSave = $('modal-save');
+const modalError = $('modal-error');
+const refreshBtn = $('refresh-btn');
 
-const CRED_KEY = 'myEasun_credentials';
+let auth = null;
 
-function showLoading(msg = 'Loading...') {
-  loadingText.textContent = msg;
-  loading.classList.remove('hidden');
-}
-function hideLoading() { loading.classList.add('hidden'); }
-
-let toastTimer = null;
 function showToast(message, type = 'error', duration = 5000) {
-  if (!toastContainer) return;
   const t = document.createElement('div');
   t.className = `toast toast-${type}`;
   t.innerHTML = `<span class="toast-icon">${type === 'success' ? '✓' : type === 'warning' ? '⚠' : '✕'}</span><span class="toast-msg">${escHtml(message)}</span>`;
   toastContainer.appendChild(t);
   requestAnimationFrame(() => t.classList.add('toast-visible'));
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    t.classList.remove('toast-visible');
-    setTimeout(() => t.remove(), 300);
-  }, duration);
-}
-
-async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...opts.headers },
-    ...opts
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Request failed (${res.status})`);
-  }
-  return res.json();
-}
-
-// ============ AUTH ============
-
-async function login(email, password) {
-  showLoading('Signing in...');
-  try {
-    const data = await api('/api/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password })
-    });
-    if (data.user?.name) accountName.textContent = data.user.name;
-    return data;
-  } finally {
-    hideLoading();
-  }
-}
-
-async function checkSession() {
-  try {
-    const data = await api('/api/session');
-    return data.authenticated;
-  } catch {
-    return false;
-  }
-}
-
-loginForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  loginError.classList.add('hidden');
-  loginBtn.disabled = true;
-  loginBtn.textContent = 'Signing in...';
-
-  const email = loginEmail.value.trim();
-  const password = loginPassword.value;
-
-  try {
-    const data = await login(email, password);
-    // Save credentials after successful login
-    try {
-      localStorage.setItem(CRED_KEY, JSON.stringify({ email, password }));
-    } catch {}
-
-    showScreen('dashboard');
-    showToast('Signed in successfully', 'success', 3000);
-    loadDashboard();
-  } catch (err) {
-    loginError.textContent = err.message || 'Login failed';
-    loginError.classList.remove('hidden');
-  } finally {
-    loginBtn.disabled = false;
-    loginBtn.textContent = 'Sign In';
-  }
-});
-
-logoutBtn.addEventListener('click', async () => {
-  try { await api('/api/logout', { method: 'POST' }); } catch {}
-  localStorage.removeItem(CRED_KEY);
-  loginPassword.value = '';
-  showScreen('login');
-  destroyCharts();
-  currentPlant = null;
-});
-
-// Auto-login on page load
-async function tryAutoLogin() {
-  const saved = localStorage.getItem(CRED_KEY);
-  if (!saved) return false;
-
-  try {
-    const { email, password } = JSON.parse(saved);
-    loginEmail.value = email;
-    const data = await login(email, password);
-    showScreen('dashboard');
-    loadDashboard();
-    return true;
-  } catch (err) {
-    localStorage.removeItem(CRED_KEY);
-    showScreen('login');
-    return false;
-  }
-}
-
-function showScreen(name) {
-  loginScreen.classList.toggle('active', name === 'login');
-  dashboardScreen.classList.toggle('active', name === 'dashboard');
-}
-
-// ============ DASHBOARD ============
-
-async function loadDashboard() {
-  showLoading('Loading your plants...');
-  try {
-    const plants = await api('/api/plants');
-    renderPlantCards(plants);
-  } catch (err) {
-    showToast('Failed to load plants: ' + err.message, 'error', 8000);
-    plantCards.innerHTML = `<div class="error-state">
-      <div class="error-icon">
-        <svg viewBox="0 0 24 24" width="48" height="48"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" fill="#f87171" opacity="0.6"/></svg>
-      </div>
-      <p>${escHtml(err.message)}</p>
-      <button class="btn-sm" onclick="loadDashboard()">Retry</button>
-    </div>`;
-  } finally {
-    hideLoading();
-  }
-}
-
-refreshBtn.addEventListener('click', () => {
-  if (currentPlant) {
-    loadPlantDetail(currentPlant.id);
-  } else {
-    loadDashboard();
-  }
-});
-
-function renderPlantCards(plants) {
-  plantCards.innerHTML = '';
-  const list = Array.isArray(plants) ? plants : [];
-  plantsCount.textContent = `${list.length} Plant${list.length !== 1 ? 's' : ''}`;
-
-  let totalEnergy = 0;
-  let onlineCount = 0;
-
-  list.forEach((p, i) => {
-    const id = p.plant_id || p.id;
-    const name = p.name || p.plantName || `Plant ${id}`;
-    const energy = parseFloat(p.total_energy || p.eTotal || 0);
-    if (!isNaN(energy)) totalEnergy += energy;
-
-    const isOnline = String(p.status) === '1' || String(p.status) === 'online' || String(p.status) === '0';
-    if (isOnline) onlineCount++;
-
-    const statusText = isOnline ? 'Online' : 'Offline';
-    const statusClass = isOnline ? 'status-online' : 'status-offline';
-
-    const card = document.createElement('div');
-    card.className = 'plant-card';
-    card.style.animationDelay = `${i * 0.06}s`;
-    card.innerHTML = `
-      <div class="plant-card-header">
-        <div class="plant-name">${escHtml(name)}</div>
-        <div class="plant-status ${statusClass}">${statusText}</div>
-      </div>
-      <div class="plant-card-stats">
-        <div class="plant-stat">
-          <div class="value accent">${fmt(p.total_energy || p.eTotal || '—')}</div>
-          <div class="label">Total kWh</div>
-        </div>
-        <div class="plant-stat">
-          <div class="value ${p.today_energy ? 'green' : ''}">${fmt(p.today_energy || p.eToday || '—')}</div>
-          <div class="label">Today kWh</div>
-        </div>
-        <div class="plant-stat">
-          <div class="value blue">${fmt(p.peak_power || p.nominalPower || '—')}</div>
-          <div class="label">Peak Power (kW)</div>
-        </div>
-        <div class="plant-stat">
-          <div class="value purple">${p.city || p.country || '—'}</div>
-          <div class="label">Location</div>
-        </div>
-      </div>
-    `;
-    card.addEventListener('click', () => loadPlantDetail(id));
-    plantCards.appendChild(card);
-  });
-
-  summaryStats.innerHTML = `
-    <div class="summary-stat"><span class="value">${list.length}</span><span class="label">Plants</span></div>
-    <div class="summary-stat"><span class="value">${onlineCount}</span><span class="label">Online</span></div>
-    <div class="summary-stat"><span class="value accent">${fmt(totalEnergy)}</span><span class="label">Total kWh</span></div>
-  `;
-}
-
-async function loadPlantDetail(plantId) {
-  showLoading('Loading plant details...');
-  plantDetail.classList.remove('hidden');
-  plantsOverview.classList.add('hidden');
-  currentPlant = { id: plantId };
-
-  try {
-    const data = await api(`/api/plant/${plantId}`);
-    const { details, overview, devices } = data;
-    currentPlant.devices = devices || [];
-    currentPlant.details = details;
-
-    renderPlantHeader(details, overview);
-    renderOverviewTab(details, overview, devices);
-    loadChartData('daily', plantId);
-    renderBatteryTab(plantId);
-  } catch (err) {
-    showToast('Failed to load plant details: ' + err.message, 'error', 8000);
-    plantDetailHeader.innerHTML = `<div class="error-state"><p>${escHtml(err.message)}</p><button class="btn-sm" onclick="loadPlantDetail('${plantId}')">Retry</button></div>`;
-  } finally {
-    hideLoading();
-  }
-}
-
-function renderPlantHeader(details, overview) {
-  plantDetailHeader.innerHTML = '';
-  const metrics = [
-    { label: 'Name', value: details.name || '—', cls: '' },
-    { label: 'Total Energy', value: `${fmt(overview.total_energy)} kWh`, cls: 'accent' },
-    { label: 'Today', value: `${fmt(overview.today_energy)} kWh`, cls: 'green' },
-    { label: 'Current Power', value: `${fmt(overview.current_power * 1000)} W`, cls: 'blue' },
-    { label: 'Monthly', value: `${fmt(overview.monthly_energy)} kWh`, cls: 'accent' },
-    { label: 'Yearly', value: `${fmt(overview.yearly_energy)} kWh`, cls: 'green' },
-    { label: 'Peak Power', value: `${fmt(details.peak_power)} kW`, cls: '' },
-    { label: 'Location', value: [details.city, details.country].filter(Boolean).join(', ') || '—', cls: '' }
-  ];
-  metrics.forEach(m => {
-    const d = document.createElement('div');
-    d.className = 'detail-stat';
-    d.innerHTML = `<div class="value ${m.cls}">${m.value}</div><div class="label">${m.label}</div>`;
-    plantDetailHeader.appendChild(d);
-  });
-}
-
-function renderOverviewTab(details, overview, devices) {
-  const ov = document.querySelector('#tab-overview');
-  ov.innerHTML = '';
-
-  const plantCard = document.createElement('div');
-  plantCard.className = 'info-card';
-  plantCard.innerHTML = `
-    <h3>Plant Overview</h3>
-    <div class="info-row"><span>Peak Power</span><span class="val">${fmt(details.peak_power)} kW</span></div>
-    <div class="info-row"><span>Installed Area</span><span class="val">${details.installed_panel_area || details.installed_dc_capacity || '—'}</span></div>
-    <div class="info-row"><span>Grid Type</span><span class="val">${details.grid_type || '—'}</span></div>
-    <div class="info-row"><span>Timezone</span><span class="val">${details.timezone || '—'}</span></div>
-    <div class="info-row"><span>Address</span><span class="val">${[details.address1, details.address2, details.city].filter(Boolean).join(', ') || '—'}</span></div>
-    <div class="info-row"><span>Country</span><span class="val">${details.country || '—'}</span></div>
-    <div class="info-row"><span>Created</span><span class="val">${details.create_date || '—'}</span></div>
-  `;
-  ov.appendChild(plantCard);
-
-  const energyCard = document.createElement('div');
-  energyCard.className = 'info-card';
-  energyCard.innerHTML = `
-    <h3>Energy Summary</h3>
-    <div class="info-row"><span>Total Energy</span><span class="val accent">${fmt(overview.total_energy)} kWh</span></div>
-    <div class="info-row"><span>Today</span><span class="val green">${fmt(overview.today_energy)} kWh</span></div>
-    <div class="info-row"><span>This Month</span><span class="val">${fmt(overview.monthly_energy)} kWh</span></div>
-    <div class="info-row"><span>This Year</span><span class="val">${fmt(overview.yearly_energy)} kWh</span></div>
-    <div class="info-row"><span>Current Power</span><span class="val blue">${fmt(overview.current_power * 1000)} W</span></div>
-    <div class="info-row"><span>CO₂ Saved</span><span class="val green">${fmt(overview.carbon_offset)} kg</span></div>
-    <div class="info-row"><span>Last Update</span><span class="val">${overview.last_update_time || '—'}</span></div>
-  `;
-  ov.appendChild(energyCard);
-
-  if (devices && devices.length > 0) {
-    const deviceCard = document.createElement('div');
-    deviceCard.className = 'info-card';
-    deviceCard.innerHTML = `
-      <h3>Devices</h3>
-      ${devices.map(d => `
-        <div class="info-row">
-          <span>${escHtml(d.model || 'Inverter')}</span>
-          <span class="val ${d.status === 1 ? 'green' : ''}">SN: ${d.device_sn}</span>
-        </div>
-      `).join('')}
-    `;
-    ov.appendChild(deviceCard);
-  }
-}
-
-async function loadChartData(period, plantId) {
-  try {
-    const data = await api(`/api/plant/${plantId}/energy/${period}`);
-    renderCharts(data, period);
-  } catch (err) {
-    showToast('Chart data unavailable: ' + err.message, 'warning', 5000);
-  }
-}
-
-function renderCharts(data, period) {
-  destroyCharts();
-  const energys = data.energys || [];
-  const labels = energys.map(e => e.date || e.time || '');
-  const values = energys.map(e => parseFloat(e.energy) || 0);
-
-  const commonOpts = {
-    responsive: true,
-    maintainAspectRatio: true,
-    plugins: {
-      legend: { labels: { color: '#8892a6', font: { size: 11 } } }
-    },
-    scales: {
-      x: { ticks: { color: '#5a6577', maxTicksLimit: 12, font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.03)' } },
-      y: { ticks: { color: '#5a6577', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } }
-    }
-  };
-
-  const energyEl = $('chart-energy');
-  if (energyEl && labels.length > 0) {
-    const ctx = energyEl.getContext('2d');
-    charts['chart-energy'] = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [{
-          label: 'Energy (kWh)',
-          data: values,
-          backgroundColor: '#34d399',
-          borderRadius: 4
-        }]
-      },
-      options: {
-        ...commonOpts,
-        plugins: {
-          ...commonOpts.plugins,
-          title: { display: true, text: `Energy — ${period}`, color: '#e8edf5', font: { size: 13 } }
-        }
-      }
-    });
-  } else if (energyEl) {
-    energyEl.parentElement.innerHTML = '<div style="padding:40px;text-align:center;color:#5a6577;">No energy data for this period</div><canvas id="chart-energy" style="display:none"></canvas>';
-  }
-
-  loadPowerChart(period);
-}
-
-async function loadPowerChart(period) {
-  if (!currentPlant) return;
-  try {
-    const data = await api(`/api/plant/${currentPlant.id}/power`);
-    const powers = data.powers || [];
-    if (powers.length === 0) {
-      const el = $('chart-power');
-      if (el) el.parentElement.innerHTML = '<div style="padding:40px;text-align:center;color:#5a6577;">No power data for today</div><canvas id="chart-power" style="display:none"></canvas>';
-      return;
-    }
-    const labels = powers.map(p => p.time || '');
-    const values = powers.map(p => parseFloat(p.power) || 0);
-
-    const powerEl = $('chart-power');
-    if (!powerEl) return;
-    const ctx = powerEl.getContext('2d');
-    charts['chart-power'] = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [{
-          label: 'Power (W)',
-          data: values,
-          borderColor: '#34d399',
-          backgroundColor: 'rgba(52,211,153,0.1)',
-          fill: true,
-          tension: 0.3,
-          pointRadius: 1
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: true,
-        plugins: {
-          legend: { labels: { color: '#8892a6', font: { size: 11 } } },
-          title: { display: true, text: 'Power — Today', color: '#e8edf5', font: { size: 13 } }
-        },
-        scales: {
-          x: { ticks: { color: '#5a6577', maxTicksLimit: 24, font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.03)' } },
-          y: { ticks: { color: '#5a6577', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } }
-        }
-      }
-    });
-  } catch (err) {
-    console.error('Power chart error:', err);
-  }
-}
-
-function renderBatteryTab(plantId) {
-  const bc = $('tab-battery');
-  bc.innerHTML = '<p class="empty-state">Battery data is only available for hybrid inverter systems.</p>';
-}
-
-function destroyCharts() {
-  Object.keys(charts).forEach(k => { try { charts[k].destroy(); } catch {} });
-  charts = {};
-}
-
-backBtn.addEventListener('click', () => {
-  plantDetail.classList.add('hidden');
-  plantsOverview.classList.remove('hidden');
-  currentPlant = null;
-  destroyCharts();
-});
-
-document.querySelectorAll('.tab').forEach(tab => {
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
-    const target = document.getElementById(`tab-${tab.dataset.tab}`);
-    if (target) target.classList.add('active');
-  });
-});
-
-document.querySelector('#chart-period')?.addEventListener('click', e => {
-  const btn = e.target.closest('.btn-sm');
-  if (!btn || !currentPlant) return;
-  document.querySelectorAll('#chart-period .btn-sm').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  loadChartData(btn.dataset.period, currentPlant.id);
-});
-
-function fmt(v) {
-  if (v === undefined || v === null || v === '') return '—';
-  const n = parseFloat(v);
-  if (isNaN(n)) return v;
-  return n.toFixed(1);
+  setTimeout(() => { t.classList.remove('toast-visible'); setTimeout(() => t.remove(), 300); }, duration);
 }
 
 function escHtml(s) {
@@ -475,5 +42,250 @@ function escHtml(s) {
   return d.innerHTML;
 }
 
-// ============ INIT ============
-tryAutoLogin();
+function fmt(v) {
+  if (v === undefined || v === null || v === '') return '—';
+  const n = parseFloat(v);
+  if (isNaN(n)) return v;
+  return n.toFixed(1);
+}
+
+function switchScreen(screen) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  screen.classList.add('active');
+}
+
+// === LOGIN ===
+async function doLogin(email, password) {
+  loginBtn.disabled = true;
+  loginBtn.textContent = 'Signing in...';
+  loginError.classList.add('hidden');
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (data.err && data.err !== 0) throw new Error(data.desc || 'Login failed');
+    if (res.status !== 200) throw new Error(data.desc || `Error ${res.status}`);
+    auth = data;
+    if (rememberMe.checked) {
+      localStorage.setItem('myEasun_email', email);
+      localStorage.setItem('myEasun_password', password);
+    } else {
+      localStorage.removeItem('myEasun_email');
+      localStorage.removeItem('myEasun_password');
+    }
+    showToast('Signed in successfully', 'success', 3000);
+    loadDashboard();
+  } catch (err) {
+    loginError.textContent = err.message;
+    loginError.classList.remove('hidden');
+  } finally {
+    loginBtn.disabled = false;
+    loginBtn.textContent = 'Sign In';
+  }
+}
+
+loginForm.addEventListener('submit', e => {
+  e.preventDefault();
+  doLogin(loginEmail.value.trim(), loginPassword.value);
+});
+
+async function api(params) {
+  if (!auth) throw new Error('Not authenticated');
+  const res = await fetch('/api/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.assign({ token: auth.token, secret: auth.secret }, params))
+  });
+  const data = await res.json();
+  if (data.err && data.err !== 0) throw new Error(data.desc || 'API error ' + data.err);
+  return data.dat;
+}
+
+// === DASHBOARD ===
+async function loadDashboard() {
+  switchScreen(dashboardScreen);
+  accountUsr.textContent = auth.usr || auth.email;
+  loadAccountInfo();
+  loadDeviceData();
+}
+
+async function loadAccountInfo() {
+  try {
+    const info = await api({ action: 'queryAccountInfo' });
+    accountInfo.innerHTML = `
+      <div class="info-row"><span>Username</span><span class="val">${escHtml(info.usr || '—')}</span></div>
+      <div class="info-row"><span>Email</span><span class="val">${escHtml(info.email || '—')}</span></div>
+      <div class="info-row"><span>User ID</span><span class="val">${info.uid || '—'}</span></div>
+      <div class="info-row"><span>Role</span><span class="val">${info.role === 0 ? 'User' : info.role === 1 ? 'Admin' : info.role}</span></div>
+      <div class="info-row"><span>Last Login</span><span class="val">${info.lastAtuhTs || '—'}</span></div>
+      <div class="info-row"><span>Last IP</span><span class="val">${info.lastAtuhAddr || '—'}</span></div>
+      <div class="info-row"><span>Token Expiry</span><span class="val">${auth.expire ? Math.round(auth.expire / 86400) + ' days' : '—'}</span></div>
+    `;
+  } catch (err) {
+    showToast('Failed to load account: ' + err.message);
+  }
+}
+
+function loadDeviceData() {
+  const devices = getSavedDevices();
+  if (devices.length === 0) {
+    deviceList.innerHTML = '<p class="empty-state">No devices configured. Click "Add Device" to add your first inverter.</p>';
+    return;
+  }
+  deviceList.innerHTML = '';
+  devices.forEach((d, i) => {
+    const card = document.createElement('div');
+    card.className = 'device-card';
+    card.innerHTML = `
+      <div class="device-card-header">
+        <span class="device-name">${escHtml(d.name || d.sn)}</span>
+        <button class="btn-icon del-btn" data-index="${i}" title="Remove device">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <div class="device-card-body" id="device-data-${i}">
+        <p class="loading-device">Loading data...</p>
+      </div>
+    `;
+    deviceList.appendChild(card);
+    queryDeviceData(d, i);
+  });
+
+  document.querySelectorAll('.del-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.index);
+      removeDevice(idx);
+    });
+  });
+}
+
+async function queryDeviceData(device, index) {
+  const el = $(`device-data-${index}`);
+  try {
+    const data = await api({
+      action: 'querySPDeviceLastData',
+      devcode: device.devcode,
+      sn: device.sn,
+      devaddr: device.devaddr,
+      pn: device.pn
+    });
+    if (!data || Object.keys(data).length === 0) {
+      el.innerHTML = '<p class="no-data">No data available for this device</p>';
+      return;
+    }
+    // Display all fields as key-value pairs
+    let html = '<div class="device-data-grid">';
+    const fields = [
+      ['pvPower', 'PV Power'], ['loadPower', 'Load Power'], ['gridPower', 'Grid Power'],
+      ['batPower', 'Battery Power'], ['soc', 'SOC'], ['todayEnergy', 'Today Energy'],
+      ['totalEnergy', 'Total Energy'], ['status', 'Status'], ['temperature', 'Temp'],
+      ['pvVoltage', 'PV Voltage'], ['pvCurrent', 'PV Current'], ['gridVoltage', 'Grid Voltage'],
+      ['gridFrequency', 'Grid Freq'], ['loadPercent', 'Load %']
+    ];
+    for (const [key, label] of fields) {
+      if (data[key] !== undefined && data[key] !== null) {
+        html += `<div class="data-item"><span class="data-label">${label}</span><span class="data-value">${escHtml(String(data[key]))}</span></div>`;
+      }
+    }
+    // Show any extra fields not in the predefined list
+    for (const [key, val] of Object.entries(data)) {
+      if (!fields.find(f => f[0] === key)) {
+        html += `<div class="data-item"><span class="data-label">${escHtml(key)}</span><span class="data-value">${escHtml(String(val))}</span></div>`;
+      }
+    }
+    html += '</div>';
+    el.innerHTML = html;
+  } catch (err) {
+    el.innerHTML = `<p class="no-data">Error: ${escHtml(err.message)}</p>`;
+  }
+}
+
+// === DEVICE STORAGE ===
+function getSavedDevices() {
+  try { return JSON.parse(localStorage.getItem('myEasun_devices') || '[]'); } catch { return []; }
+}
+
+function saveDevices(devices) {
+  localStorage.setItem('myEasun_devices', JSON.stringify(devices));
+}
+
+function removeDevice(index) {
+  const devices = getSavedDevices();
+  devices.splice(index, 1);
+  saveDevices(devices);
+  loadDeviceData();
+  showToast('Device removed', 'warning', 3000);
+}
+
+// === ADD DEVICE MODAL ===
+addDeviceBtn.addEventListener('click', () => {
+  modalOverlay.classList.remove('hidden');
+  modalError.classList.add('hidden');
+  modalSn.value = '';
+  modalPn.value = '';
+  modalDevcode.value = '';
+  modalDevaddr.value = '1';
+  modalName.value = '';
+  modalSn.focus();
+});
+
+modalCancel.addEventListener('click', () => modalOverlay.classList.add('hidden'));
+
+modalOverlay.addEventListener('click', e => {
+  if (e.target === modalOverlay) modalOverlay.classList.add('hidden');
+});
+
+modalSave.addEventListener('click', () => {
+  const sn = modalSn.value.trim();
+  const pn = modalPn.value.trim();
+  const devcode = modalDevcode.value.trim();
+  const devaddr = modalDevaddr.value.trim() || '1';
+  const name = modalName.value.trim() || sn;
+
+  if (!sn || !pn || !devcode) {
+    modalError.textContent = 'SN, PN, and Devcode are required';
+    modalError.classList.remove('hidden');
+    return;
+  }
+
+  const devices = getSavedDevices();
+  if (devices.find(d => d.sn === sn)) {
+    modalError.textContent = 'Device with this SN already exists';
+    modalError.classList.remove('hidden');
+    return;
+  }
+
+  devices.push({ sn, pn, devcode, devaddr, name });
+  saveDevices(devices);
+  modalOverlay.classList.add('hidden');
+  loadDeviceData();
+  showToast('Device added', 'success', 3000);
+});
+
+modalSn.addEventListener('keydown', e => { if (e.key === 'Enter') modalPn.focus(); });
+modalPn.addEventListener('keydown', e => { if (e.key === 'Enter') modalDevcode.focus(); });
+modalDevcode.addEventListener('keydown', e => { if (e.key === 'Enter') modalAddr.focus(); });
+
+// === LOGOUT ===
+logoutBtn.addEventListener('click', () => {
+  auth = null;
+  localStorage.removeItem('myEasun_email');
+  localStorage.removeItem('myEasun_password');
+  switchScreen(loginScreen);
+  loginEmail.value = '';
+  loginPassword.value = '';
+});
+
+// === INIT ===
+(function init() {
+  const savedEmail = localStorage.getItem('myEasun_email');
+  const savedPassword = localStorage.getItem('myEasun_password');
+  if (savedEmail && savedPassword) {
+    loginEmail.value = savedEmail;
+    loginPassword.value = savedPassword;
+    doLogin(savedEmail, savedPassword);
+  }
+})();
